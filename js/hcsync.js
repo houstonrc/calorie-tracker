@@ -1,140 +1,161 @@
-/* Health Connect / Google Fit sync.
-   NATIVE (Android app built with Capacitor + @devmaxime/capacitor-health-connect): real reads from Health Connect, cached in
-   localStorage "pj_hc_real".
-   WEB (PWA): a browser can't reach Health Connect, so nothing is synced: Settings says "Available in the Android app" and
-   Today shows no Health Connect row. Fake data is never shown on the web.
-   MOCK (design demos/tests only): on localhost with localStorage pj_hc_demo="1", the simulated data below is used.
-   --- original mockup notes ---
-   SIMULATED: a web PWA cannot read Health Connect. In the Play Store build (Capacitor Android wrapper) the
-   functions marked "REAL PATH" would call a Health Connect plugin, e.g. @capawesome-team/capacitor-health:
-   Health.requestPermissions({read:["STEPS","WORKOUT","ACTIVE_CALORIES","WEIGHT"]}), Health.aggregate({dataType:"STEPS",bucket:"day",operations:["sum"]}),
-   Health.readWorkouts(...). Here, connect() just flips a flag and hcDay() returns made-up but realistic numbers.
-   Mock state lives in localStorage "pj_hc_mock" (not in ct_data_v1), so it never touches real logs. */
+/* Health Connect (Android app only, opt-in, read-only).
+   Native bridge: PlateJack's own Capacitor plugin "HealthConnect" (android/.../HealthConnectPlugin.kt). It can only
+   ask for READ_STEPS, READ_EXERCISE, READ_ACTIVE_CALORIES_BURNED and READ_WEIGHT, never writes, never reads in the
+   background. Reads happen while the app is open and the user has turned it on in Settings.
+   Web and iPhone: nothing here shows; Health Connect only exists on Android.
+   Storage: settings in localStorage "pj_hc", last read in "pj_hc_real". Both stay on this phone and are never synced.
+   The only Health Connect value that can become part of the user's log is a weight they choose to add to the weight
+   log (then it is saved and synced like any other weight entry).
+   Burned: Health Connect active calories are shown on their own line. Which number counts toward Burned is the user's
+   choice (pj_hc.burn): "max" (default) the higher of logged workouts or Health Connect, "log" logged workouts only,
+   "hc" Health Connect only. Never both added together, so a workout logged by hand and by a watch is not counted twice. */
 (function(){
 const $=id=>document.getElementById(id);
 const I=d=>`<svg class="lic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const IC={pulse:"M22 12h-4l-3 9L9 3l-3 9H2",heart:"M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z",
  steps:"M4 16v-2.4C4 11.5 3 10.5 3 8c0-2.7 1.5-6 4.5-6C9.4 2 10 3.8 10 5.5c0 3.1-2 5.7-2 8.7V16a2 2 0 1 1-4 0zM20 20v-2.4c0-2.1 1-3.1 1-5.6 0-2.7-1.5-6-4.5-6C14.6 6 14 7.8 14 9.5c0 3.1 2 5.7 2 8.7V20a2 2 0 1 0 4 0z",
  run:"M14 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M5 21l4-6 3 2 1 5M6 11l3-3 4 1 2 4 4 1M9 15l2-7",flame:"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z",
- scale:"M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM8 21h8",check:"M20 6L9 17l-5-5",refresh:"M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5",link:"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
- fit:"M12 21s-7-4.4-9.3-9A5 5 0 0 1 12 6a5 5 0 0 1 9.3 6c-2.3 4.6-9.3 9-9.3 9zM7 12h3l1.5-2.5L13 14l1.5-2H17",lock:"M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",x:"M18 6L6 18M6 6l12 12"};
-const K="pj_hc_mock";
-const st=()=>{try{return JSON.parse(localStorage.getItem(K))||{}}catch(e){return {}}};
-const put=s=>{localStorage.setItem(K,JSON.stringify(s));};
-const types=()=>Object.assign({steps:1,workouts:1,active:1,weight:1},st().types||{});
-const on=()=>!WEB&&!!(st().hc&&st().hc.on);
-const TYPES=[["steps","Steps",IC.steps],["workouts","Workouts",IC.run],["active","Active calories",IC.flame],["weight","Weight",IC.scale]];
+ scale:"M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM8 21h8",check:"M20 6L9 17l-5-5",refresh:"M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5",
+ lock:"M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",x:"M18 6L6 18M6 6l12 12",ext:"M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"};
+const e=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const C=window.Capacitor;
+const ANDROID=!!(C&&C.isNativePlatform&&C.isNativePlatform()&&C.getPlatform&&C.getPlatform()==="android");
+const HCP=ANDROID&&C.Plugins?C.Plugins.HealthConnect:null;
+const NATIVE=!!HCP;window.PJ_HC_NATIVE=NATIVE;
+if(!NATIVE){document.documentElement.classList.add("pjhcweb");return;} // web, iPhone, or an Android build without the plugin: no Health Connect UI at all
+document.documentElement.classList.add("pjnative");
 
-/* ---- REAL PATH: Health Connect through Capacitor (Android app only) ---- */
-const CAP=window.Capacitor,HCP=CAP&&CAP.isNativePlatform&&CAP.isNativePlatform()&&CAP.Plugins&&CAP.Plugins.HealthConnect;
-const NATIVE=!!HCP;window.PJ_HC_NATIVE=NATIVE;if(NATIVE)document.documentElement.classList.add("pjnative");
-const MOCK=!NATIVE&&/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&localStorage.getItem("pj_hc_demo")==="1";
-const WEB=!NATIVE&&!MOCK;if(WEB)document.documentElement.classList.add("pjhcweb");
-/* Android app built without the Health Connect plugin (first Play release): same "coming soon" UI, app-appropriate wording. */
-const APPNOHC=WEB&&!!(CAP&&CAP.isNativePlatform&&CAP.isNativePlatform());
-const RK="pj_hc_real",rget=()=>{try{return JSON.parse(localStorage.getItem(RK))||{days:{}}}catch(e){return {days:{}}}},rput=x=>localStorage.setItem(RK,JSON.stringify(x));
-const READ=["Steps","ExerciseSession","ActiveCaloriesBurned","Weight"];
-const APPS={"com.google.android.apps.fitness":"Google Fit","com.sec.android.app.shealth":"Samsung Health","com.fitbit.FitbitMobile":"Fitbit","com.strava":"Strava","com.garmin.android.apps.connectmobile":"Garmin","com.google.android.apps.healthdata":"Health Connect","com.ouraring.oura":"Oura","com.whoop.android":"WHOOP"};
-function actOf(t){t=String(t||"").replace("EXERCISE_TYPE_","");if(/RUNNING/.test(t))return "run";if(/WALKING|HIKING/.test(t))return "walk";if(/BIKING|CYCLING/.test(t))return "bike";if(/STRENGTH|WEIGHTLIFTING|CALISTHENICS/.test(t))return "lift";if(/HIGH_INTENSITY|BOOT_CAMP/.test(t))return "hiit";if(/SWIMMING/.test(t))return "swim";if(/BASKETBALL/.test(t))return "bball";return "other";}
-const dayStart=k=>{const d=parse(k);d.setHours(0,0,0,0);return d;};
-async function nativeConnect(gfit){const a=await HCP.checkAvailability();
- if(a.availability==="NotInstalled"){toast("Install Health Connect from Google Play first");window.open("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata","_system");return false;}
- if(a.availability!=="Available"){toast("Health Connect isn't supported on this phone");return false;}
- const g=await HCP.requestPermissions({read:READ,write:[]});const granted=(g&&g.read)||[];
- if(!granted.length){toast("No access given. You can allow it later in Health Connect settings");return false;}
- const x=st();x.hc={on:true,at:Date.now(),sync:0};if(gfit)x.gfit={on:true};x.granted=granted;put(x);await nativeSync(true);return true;}
-async function nativeSync(force){const x=st();if(!x.hc||!x.hc.on)return;if(!force&&x.hc.sync&&Date.now()-x.hc.sync<15*6e4)return;
- const R=rget();const td=ymd(new Date());const s0=dayStart(td);s0.setDate(s0.getDate()-6);const now=new Date();
- const G=new Set(x.granted||READ),iso=d=>new Date(d).toISOString();
- try{
-  const days={};for(let i=0;i<7;i++){const d=new Date(s0);d.setDate(s0.getDate()+i);days[ymd(d)]={steps:null,active:null,wk:[]};}
-  const bucket=async type=>{const r=await HCP.aggregateRecords({type,start:iso(s0),end:iso(now),groupBy:"day"});(r.aggregates||[]).forEach(b=>{const k=ymd(new Date(b.startTime));if(days[k])days[k][type==="Steps"?"steps":"active"]=Math.round(+b.value||0);});};
-  if(G.has("Steps"))await bucket("Steps");if(G.has("ActiveCaloriesBurned"))await bucket("ActiveCaloriesBurned");
-  if(G.has("ExerciseSession")){const r=await HCP.readRecords({type:"ExerciseSession",start:iso(s0),end:iso(now)});
-   for(const e of (r.records||[]).slice(0,30)){const st0=new Date(e.startTime),en=new Date(e.endTime),k=ymd(st0);if(!days[k])continue;let kcal=0;
-    if(G.has("ActiveCaloriesBurned")){try{const a=await HCP.aggregateRecords({type:"ActiveCaloriesBurned",start:iso(st0),end:iso(en),groupBy:"day"});kcal=Math.round((a.aggregates||[]).reduce((t,b)=>t+(+b.value||0),0));}catch(err){}}
-    const min=Math.max(1,Math.round((en-st0)/6e4));const act=actOf(e.exerciseType);if(!kcal)kcal=estKcal(act,min,"moderate",kgNow());
-    days[k].wk.push({act,min,kcal,app:APPS[e.metadata&&e.metadata.dataOrigin]||"Health Connect"});}}
-  if(G.has("Weight")){const s30=new Date(now-30*864e5);const r=await HCP.readRecords({type:"Weight",start:iso(s30),end:iso(now)});const L=(r.records||[]).sort((a,b)=>a.time<b.time?-1:1);if(L.length)R.weightKg=+L[L.length-1].value;}
-  Object.assign(R.days,days);R.sync=Date.now();rput(R);x.hc.sync=Date.now();put(x);
- }catch(err){console.warn("Health Connect sync failed",err);toast("Couldn't sync with Health Connect. Try again");}
- try{renderCap();renderToday();}catch(e){}}
-async function nativeOff(){try{await HCP.revokePermissions();}catch(e){}localStorage.removeItem(RK);}
-if(NATIVE){document.addEventListener("visibilitychange",()=>{if(!document.hidden&&on())nativeSync(false);});setTimeout(()=>{if(on())nativeSync(false);},1500);}
+const SK="pj_hc",RK="pj_hc_real";
+const st=()=>{try{return JSON.parse(localStorage.getItem(SK))||{}}catch(x){return {}}};
+const put=s=>{try{localStorage.setItem(SK,JSON.stringify(s));}catch(x){}};
+const set=o=>{const s=Object.assign(st(),o);put(s);return s;};
+const rget=()=>{try{return JSON.parse(localStorage.getItem(RK))||{days:{},sessions:[]}}catch(x){return {days:{},sessions:[]}}};
+const rput=x=>{try{localStorage.setItem(RK,JSON.stringify(x));}catch(y){}};
+const on=()=>!!st().on;
+const mode=()=>({log:1,hc:1,max:1}[st().burn]?st().burn:"max");
+const PLAY="https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata";
+const NAMES={steps:"Steps",exercise:"Exercise sessions",activeCalories:"Active calories",weight:"Weight"};
+const APPS={"com.google.android.apps.fitness":"Google Fit","com.sec.android.app.shealth":"Samsung Health","com.fitbit.FitbitMobile":"Fitbit","com.strava":"Strava","com.garmin.android.apps.connectmobile":"Garmin Connect","com.google.android.apps.healthdata":"Health Connect","com.ouraring.oura":"Oura","com.whoop.android":"WHOOP","com.google.android.apps.fitness.wear":"Fitbit","com.samsung.android.wear.shealth":"Samsung Health","com.withings.wiscale2":"Withings","com.platejack.app":"PlateJack"};
+const appName=p=>APPS[p]||(p?"another app":"Health Connect");
+const kgToLb=kg=>Math.round(kg/0.45359237*10)/10;
+const fmtDate=k=>{try{const [y,m,d]=k.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString(undefined,{month:"short",day:"numeric"});}catch(x){return k;}};
+const ago=()=>{const t=rget().sync;if(!t)return "not yet";const m=Math.round((Date.now()-t)/6e4);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago";};
+const say=m=>{try{toast(m);}catch(x){}};
+const rerender=()=>{try{renderCap();}catch(x){}try{renderToday();}catch(x){}};
 
+/* ---- native calls ---- */
+let avail=null,notice=null,busy=false; // notice: {text, btn:"install"|"update"|"settings"|null}
+async function checkAvail(){try{const a=await HCP.checkAvailability();avail=a&&a.availability||"NotSupported";}catch(x){avail="NotSupported";}return avail;}
+function availNotice(a){
+ if(a==="NotInstalled")return {text:"Health Connect isn't installed on this phone. Get it free from Google Play, then come back and turn this on.",btn:"install"};
+ if(a==="NeedsUpdate")return {text:"Health Connect needs an update before PlateJack can read from it. Update it on Google Play, then try again.",btn:"update"};
+ if(a!=="Available")return {text:"Health Connect isn't supported on this phone, so PlateJack can't read from it. You can still log workouts yourself.",btn:null};
+ return null;}
+async function sync(force){
+ if(!on()||busy)return;const R=rget();if(!force&&R.sync&&Date.now()-R.sync<10*6e4)return;
+ busy=true;
+ try{const r=await HCP.readSummary({days:30});const days={};(r.days||[]).forEach(d=>{days[d.date]={steps:d.steps!=null?+d.steps:null,active:d.activeKcal!=null?+d.activeKcal:null};});
+  const granted=r.granted||[];
+  rput({days,sessions:(r.sessions||[]).map(s=>({date:s.date,start:s.start,min:+s.minutes||0,act:s.act||"other",title:s.title||"",app:s.app||"",kcal:s.activeKcal!=null?+s.activeKcal:null})),weight:r.weight?{kg:+r.weight.kg,date:r.weight.date,app:r.weight.app||""}:null,granted,sync:Date.now()});
+  notice=granted.length?null:{text:"PlateJack doesn't have access to any Health Connect data. Allow it in Health Connect, or turn this off.",btn:"settings"};
+ }catch(x){const code=x&&x.code;
+  if(code==="NO_PERMISSION")notice={text:"Health Connect access was turned off. Allow it again in Health Connect, or turn this off.",btn:"settings"};
+  else if(code==="UNAVAILABLE"){await checkAvail();notice=availNotice(avail)||{text:"Couldn't reach Health Connect. Try again in a moment.",btn:null};}
+  else{console.warn("Health Connect read failed",x);if(force)say("Couldn't read from Health Connect. Try again");}}
+ busy=false;rerender();}
 
-/* ---- SIMULATED daily data (REAL PATH: Health.aggregate per day + Health.readWorkouts) ---- */
-function rnd(seed){let h=2166136261;for(const c of seed)h=Math.imul(h^c.charCodeAt(0),16777619);return ()=>{h^=h<<13;h^=h>>>17;h^=h<<5;return ((h>>>0)%10000)/10000;};}
-function hcDay(k){if(!MOCK||!on())return null;const td=ymd(new Date());if(k>td)return null;const c=st().hc.at?ymd(new Date(st().hc.at-30*864e5)):td;if(k<c)return null;
- if(k===td)return {steps:8412,wk:[{act:"run",min:32,kcal:341,app:"Pixel Watch"}]};
- const r=rnd(k),steps=Math.round(5200+r()*6800),wk=[];const x=r();if(x<.3)wk.push({act:"walk",min:Math.round(25+r()*30),kcal:Math.round(120+r()*90),app:"Google Fit"});else if(x<.5)wk.push({act:"run",min:Math.round(20+r()*20),kcal:Math.round(220+r()*160),app:"Pixel Watch"});
- return {steps,wk};}
-const kgNow=()=>{try{return bodyKg()||80}catch(e){return 80}};
-const moveKcal=steps=>Math.round(steps*0.04*kgNow()/80); // walking ~0.04 kcal/step at 80 kg
-function synced(k){const T=types();
- if(NATIVE){if(!on())return null;const d=rget().days[k];if(!d)return null;const wk=T.workouts?d.wk:[];const wkK=wk.reduce((a,w)=>a+w.kcal,0);
-  // Health Connect active calories already include workouts, so only the part outside workouts is added as movement.
-  let mv=0;if(T.active&&d.active!=null)mv=Math.max(0,d.active-wkK);else if(T.active&&T.steps&&d.steps)mv=moveKcal(d.steps);
-  return {steps:T.steps?d.steps:null,wk,mv,active:T.active?(d.active!=null?Math.max(d.active,wkK):mv+wkK):null};}
- const d=hcDay(k);if(!d)return null;const wk=T.workouts?d.wk:[];const wkK=wk.reduce((a,w)=>a+w.kcal,0);
- const mv=T.active&&T.steps?moveKcal(d.steps):0;return {steps:T.steps?d.steps:null,wk,mv,active:T.active?mv+wkK:null};}
-window.pjSynced=synced;
+async function connect(){
+ const a=await checkAvail();const n=availNotice(a);if(n){notice=n;set({on:false});rerender();return false;}
+ let g;try{g=await HCP.requestHealthPermissions();}catch(x){console.warn(x);notice={text:"Couldn't open Health Connect. Try again in a moment.",btn:null};rerender();return false;}
+ const granted=(g&&g.granted)||[];
+ if(!granted.length){set({on:false});notice={text:"No access was given, so nothing is read. You can allow it any time from here or in Health Connect.",btn:"settings"};rerender();return false;}
+ set({on:true,at:Date.now()});notice=null;await sync(true);
+ say(granted.length<4?"Health Connect connected with limited access":"Health Connect connected");return true;}
+async function disconnect(){set({on:false});try{await HCP.revokeHealthPermissions();}catch(x){}localStorage.removeItem(RK);notice=null;rerender();say("Health Connect turned off. Its data is no longer used");}
+const openInstall=()=>{Promise.resolve(HCP.openInstall()).catch(()=>{location.href=PLAY;});};
+const openSettings=()=>{Promise.resolve(HCP.openSettings()).catch(()=>say("Open the Health Connect app to change access"));};
 
-/* ---- feed the existing burn / workout math ---- */
-const _wl=wkList;wkList=window.wkList=function(k=cur){const L=_wl(k);const s=synced(k);if(!s||!s.wk.length)return L;
- return L.concat(s.wk.map((w,i)=>({id:"hc-"+k+"-"+i,act:w.act,min:w.min,int:"",kcal:w.kcal,manual:true,src:"hc",app:w.app})));};
-const _bo=burnOf;burnOf=window.burnOf=function(k=cur){const s=synced(k);return _bo(k)+(s?s.mv:0);};
-const _bk=bodyKg;bodyKg=window.bodyKg=function(){const v=_bk();if(v)return v;if(!(on()&&types().weight))return 0;if(NATIVE)return rget().weightKg||0;return MOCK?184.6*0.4536:0;};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&on()){notice=null;sync(false);}});
+setTimeout(()=>{if(on())sync(false);},1500);
 
-/* ---- Today: synced row inside the Activity card ---- */
-const ago=()=>{const t=st().hc&&st().hc.sync;if(!t)return "just now";const m=Math.round((Date.now()-t)/6e4);return m<1?"just now":m<60?m+" min ago":Math.round(m/60)+" h ago";};
-const _rb=renderBurnCard;renderBurnCard=window.renderBurnCard=function(){_rb.apply(this,arguments);const el=$("burnCard");if(!el||WEB)return;
- el.querySelectorAll('[data-wid^="hc-"]').forEach(r=>{const b=r.querySelector(".wdel");if(b)b.outerHTML=`<span class="hctag">${I(IC.link)}Synced</span>`;});
- const s=synced(cur),box=document.createElement("div");box.id="hcRow";
- if(on()&&s){const sp=s.steps||0,pct=Math.min(100,sp/100);
-  box.className="hcrow";box.innerHTML=`<div class="hch"><span class="hci">${I(IC.pulse)}</span><span class="hcht"><b>Synced from Health Connect</b><small>Updated ${ago()}</small></span><em class="pvtag">Preview</em><button type="button" class="ghost hcre" aria-label="Sync now">${I(IC.refresh)}</button></div>
-  <div class="hcg"><div><b>${s.steps!=null?sp.toLocaleString():"–"}</b><span>Steps</span></div><div><b>${s.active!=null?s.active.toLocaleString():"–"}</b><span>Active cal</span></div><div><b>${s.wk.length}</b><span>Workout${s.wk.length==1?"":"s"}</span></div></div>
-  <div class="hcbar"><i style="width:${pct}%"></i></div><p class="hcn">${s.steps!=null?`${Math.round(pct)}% of 10,000 steps · `:""}${s.mv?`+${s.mv} from steps`:""}${s.mv&&s.wk.length?" and ":""}${s.wk.map(w=>`+${w.kcal} ${(ACT[w.act]||ACT.other)[1]}`).join(", ")} counted in Burned</p>`;
-  box.querySelector(".hcre").onclick=()=>{if(NATIVE){nativeSync(true).then(()=>toast("Synced with Health Connect"));return;}const x=st();x.hc.sync=Date.now();put(x);renderToday();toast("Synced with Health Connect");};}
- else{box.className="hcrow off";box.innerHTML=`<span class="hci">${I(IC.pulse)}</span><div class="hco"><b>Sync steps and workouts</b><small>Health Connect or Google Fit fills in Burned for you</small></div><button type="button" class="small" id="hcGo">Connect</button>`;
-  box.querySelector("#hcGo").onclick=()=>openPerm("hc");}
+/* ---- Burned: one source, never both added ---- */
+function hcDay(k){if(!on())return null;const R=rget();const d=R.days&&R.days[k];const ss=(R.sessions||[]).filter(s=>s.date===k);
+ if(!d&&!ss.length)return null;return {steps:d?d.steps:null,active:d?d.active:null,sessions:ss};}
+function hcBurn(k){const d=hcDay(k);return d&&d.active!=null?d.active:null;}
+const _bo=burnOf;
+burnOf=window.burnOf=function(k=cur){const logged=_bo(k),h=hcBurn(k);if(h==null)return logged;const m=mode();return m==="log"?logged:m==="hc"?Math.round(h):Math.max(logged,Math.round(h));};
+window.pjHC={day:hcDay,burn:hcBurn,mode,logged:k=>_bo(k)};
+/* Workout estimates may use the latest Health Connect weight when no weight is logged (read only, nothing saved). */
+const _bk=bodyKg;bodyKg=window.bodyKg=function(){const v=_bk();if(v)return v;if(!on())return 0;const w=rget().weight;return w&&w.kg?w.kg:0;};
+const MODES=[["max","Whichever is higher"],["log","Logged workouts"],["hc","Health Connect"]];
+function burnNote(k){const h=hcBurn(k);if(h==null)return "";const L=_bo(k),m=mode();
+ if(m==="log")return `Burned uses your logged workouts (${L.toLocaleString()} cal). Health Connect is shown here only.`;
+ if(m==="hc")return `Burned uses Health Connect active calories (${h.toLocaleString()} cal). Logged workouts are not added on top.`;
+ return `Burned uses the higher of logged workouts (${L.toLocaleString()} cal) and Health Connect (${h.toLocaleString()} cal), never both added.`;}
+const actName=a=>{try{return (ACT[a]||ACT.other)[1];}catch(x){return "Workout";}};
+const sessLine=s=>`${e(s.act==="other"&&s.title?s.title:actName(s.act))} · ${s.min} min${s.kcal!=null?` · ${s.kcal.toLocaleString()} cal`:""} · ${e(appName(s.app))}`;
+
+/* ---- Today: separate Health Connect line inside the Activity card ---- */
+const _rb=renderBurnCard;renderBurnCard=window.renderBurnCard=function(){_rb.apply(this,arguments);const el=$("burnCard");if(!el)return;
+ const old=$("hcRow");if(old)old.remove();
+ const box=document.createElement("div");box.id="hcRow";const d=hcDay(cur);
+ if(on()&&d){
+  box.className="hcrow";
+  box.innerHTML=`<div class="hch"><span class="hci">${I(IC.pulse)}</span><span class="hcht"><b>From Health Connect</b><small>Read ${ago()}</small></span><button type="button" class="ghost hcre" aria-label="Read again">${I(IC.refresh)}</button></div>
+  <div class="hcg"><div><b>${d.steps!=null?d.steps.toLocaleString():"–"}</b><span>Steps</span></div><div><b>${d.active!=null?d.active.toLocaleString():"–"}</b><span>Active cal</span></div><div><b>${d.sessions.length}</b><span>Session${d.sessions.length==1?"":"s"}</span></div></div>
+  ${d.sessions.length?`<div class="hcsl">${d.sessions.map(s=>`<div>${I(IC.run)}<span>${sessLine(s)}</span></div>`).join("")}</div>`:""}
+  ${burnNote(cur)?`<p class="hcn">${e(burnNote(cur))} <button type="button" class="linkb" id="hcMode">Change</button></p>`:`<p class="hcn">Health Connect numbers are shown here and do not change Burned.</p>`}`;
+  box.querySelector(".hcre").onclick=()=>sync(true).then(()=>say("Read from Health Connect"));
+  const hm=box.querySelector("#hcMode");if(hm)hm.onclick=()=>{try{showTab("settings");}catch(x){}setTimeout(()=>{const c=$("capCard");if(c)c.scrollIntoView({behavior:"smooth",block:"center"});},120);};}
+ else if(!on()&&!st().hideRow){
+  box.className="hcrow off";box.innerHTML=`<span class="hci">${I(IC.pulse)}</span><div class="hco"><b>Steps and workouts from your phone</b><small>Optional: read them from Health Connect</small></div><button type="button" class="small" id="hcGo">Set up</button><button type="button" class="ghost hcx" aria-label="Hide">${I(IC.x)}</button>`;
+  box.querySelector("#hcGo").onclick=()=>{try{showTab("settings");}catch(x){}setTimeout(()=>{const c=$("capCard");if(c)c.scrollIntoView({behavior:"smooth",block:"center"});},120);};
+  box.querySelector(".hcx").onclick=()=>{set({hideRow:true});box.remove();};}
+ else return;
  const anchor=el.querySelector(".bhd");if(anchor)anchor.after(box);else el.prepend(box);};
 
-/* ---- Settings: Connected apps card (on the main Settings page, always visible) ---- */
-const syncedLb=()=>{const kg=NATIVE?rget().weightKg:MOCK?184.6*0.4536:0;return kg?(Math.round(kg/0.4536*10)/10):0;};
+/* ---- Settings: Health Connect card ---- */
+let wtAsk=false;
+function weightBlock(){const R=rget(),w=R.weight;if(!w||!w.kg)return "";const lb=kgToLb(w.kg);const have=(S.weights||{})[w.date];
+ if(have!=null&&Math.abs(have-lb)<0.05)return `<p class="capw">${I(IC.scale)}<span>Latest Health Connect weight <b>${lb} lb</b> (${fmtDate(w.date)}) is already in your weight log.</span></p>`;
+ if(wtAsk)return `<div class="capw ask">${I(IC.scale)}<span>Add <b>${lb} lb</b> for ${fmtDate(w.date)} to your weight log?${have!=null?` This replaces the ${have} lb you logged that day.`:""}</span></div><div class="capact"><button type="button" id="hcWtYes">Add to weight log</button><button type="button" class="ghost" id="hcWtNo">Cancel</button></div>`;
+ return `<div class="capw">${I(IC.scale)}<span>Latest Health Connect weight <b>${lb} lb</b> (${fmtDate(w.date)}, from ${e(appName(w.app))})</span></div><button type="button" class="ghost hcwb" id="hcWtAdd">Add to weight log</button>`;}
 function renderCap(){let c=$("capCard");if(!c){const L=$("sList");if(!L)return;c=document.createElement("div");c.className="card";c.id="capCard";L.after(c);}
- if(WEB){const wr=(name,sub,icon)=>`<div class="caprow"><span class="capic">${I(icon)}</span><span class="rl"><b>${name}</b><small>${sub}</small></span><span class="capand">Coming soon</span></div>`;
-  c.innerHTML=`<div class="caph"><span class="capt">Connected apps</span></div><p class="capp">${APPNOHC?"Health Connect sync is coming in a future update. It will bring in steps, workouts, active calories and weight so Burned updates by itself. For now, log workouts yourself.":"Health Connect sync is coming soon in the PlateJack Android app. It will bring in steps, workouts, active calories and weight so Burned updates by itself. A browser can't read Health Connect, so on the web you log workouts yourself."}</p><p class="capsoon">${APPNOHC?"Coming in a future update":"Coming soon in the Android app"}</p>
-  ${wr("Health Connect","Android · phone, watch and fitness apps",IC.heart)}${wr("Google Fit","Shares its data through Health Connect",IC.fit)}
-  <p class="fine capf">${I(IC.lock)}Read-only. PlateJack never writes to Health Connect and never uses health data for ads.</p>`;return;}
- const s=st(),hc=on(),gf=!!(s.gfit&&s.gfit.on),T=types();
- const row=(id,name,sub,icon,isOn,note)=>`<div class="caprow"><span class="capic">${I(icon)}</span><span class="rl"><b>${name}</b><small>${sub}</small>${isOn&&note?`<small class="capok">${I(IC.check)}${note}</small>`:""}</span>${isOn?`<span class="cappill">${I(IC.check)}Connected</span>`:`<button type="button" class="small" data-con="${id}">Connect</button>`}</div>`;
- c.innerHTML=`<div class="caph"><span class="capt">Connected apps</span><em class="pvtag">Preview</em></div><p class="capp">Bring in steps, workouts, active calories and weight so Burned and your workout ring update by themselves.</p>
- ${row("hc","Health Connect","Android · phone, watch and fitness apps",IC.heart,hc,`Last sync ${ago()}`)}
- ${row("gfit","Google Fit","Shares its data through Health Connect",IC.fit,gf,"Coming in through Health Connect")}
- <div class="capws">What syncs</div><div class="capgrid">${TYPES.map(([k,n,ic])=>`<button type="button" class="captog${T[k]?" on":""}${hc?"":" dim"}" data-t="${k}">${I(ic)}<span>${n}</span><i>${T[k]?I(IC.check):""}</i></button>`).join("")}</div>
- ${hc&&T.weight&&syncedLb()?`<p class="capw">${I(IC.scale)}<span>Latest synced weight <b>${syncedLb()} lb</b>. Used for workout estimates when you haven't logged one.</span></p>`:""}
- ${hc?`<div class="capact"><button type="button" class="ghost" id="capSync">${I(IC.refresh)}Sync now</button><button type="button" class="ghost" id="capOff">Disconnect</button></div>`:""}
- <p class="fine capf">${I(IC.lock)}Read-only. PlateJack never writes to Health Connect and never uses health data for ads. You can turn it off any time.</p>`;
- c.querySelectorAll("[data-con]").forEach(b=>b.onclick=()=>openPerm(b.dataset.con));
- c.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{const x=st();x.types=Object.assign(types(),{[b.dataset.t]:types()[b.dataset.t]?0:1});put(x);renderCap();renderToday();});
- const sy=$("capSync");if(sy)sy.onclick=()=>{if(NATIVE){nativeSync(true).then(()=>toast("Synced with Health Connect"));return;}const x=st();x.hc.sync=Date.now();put(x);renderCap();renderToday();toast("Synced with Health Connect");};
- const of=$("capOff");if(of)of.onclick=async()=>{if(NATIVE)await nativeOff();const x=st();x.hc={on:false};x.gfit={on:false};put(x);renderCap();renderToday();toast("Disconnected. Synced activity removed from Burned");};}
+ const isOn=on(),R=rget(),g=R.granted||[],d=hcDay(ymd(new Date()));
+ const nb=notice?`<div class="hcnote"><span>${e(notice.text)}</span>${notice.btn==="install"?`<button type="button" class="small" id="hcInst">${I(IC.ext)}Get Health Connect on Google Play</button>`:notice.btn==="update"?`<button type="button" class="small" id="hcInst">${I(IC.ext)}Update Health Connect on Google Play</button>`:notice.btn==="settings"?`<button type="button" class="small" id="hcSet">Open Health Connect</button>`:""}</div>`:"";
+ c.innerHTML=`<div class="caph"><span class="capic">${I(IC.heart)}</span><span class="capt">Health Connect</span></div>
+ <label class="tog hctog"><input type="checkbox" id="hcOn"${isOn?" checked":""}> Connect Health Connect</label>
+ <p class="capp">Optional. PlateJack can read your steps, exercise sessions, active calories and weight from Health Connect, which collects them from your phone, watch and fitness apps. Read only: PlateJack never writes to Health Connect.</p>
+ ${nb}
+ ${isOn?`<p class="capok">${I(IC.check)}Connected · read ${ago()}</p>
+  ${g.length&&g.length<4?`<p class="capp">Allowed: ${g.map(x=>NAMES[x]||x).join(", ")}. The rest is off. <button type="button" class="linkb" id="hcSet2">Change access</button></p>`:""}
+  ${d?`<div class="capws">Today</div><div class="hcg"><div><b>${d.steps!=null?d.steps.toLocaleString():"–"}</b><span>Steps</span></div><div><b>${d.active!=null?d.active.toLocaleString():"–"}</b><span>Active cal</span></div><div><b>${d.sessions.length}</b><span>Session${d.sessions.length==1?"":"s"}</span></div></div>${d.sessions.length?`<div class="hcsl">${d.sessions.map(s=>`<div>${I(IC.run)}<span>${sessLine(s)}</span></div>`).join("")}</div>`:""}`:""}
+  ${weightBlock()}
+  ${g.includes("activeCalories")?`<div class="capws">Count toward Burned</div><div class="hcmode">${MODES.map(([k,n])=>`<button type="button" class="${mode()===k?"on":""}" data-m="${k}">${n}</button>`).join("")}</div>
+  <p class="fine capf" style="margin-top:6px!important">Health Connect active calories usually include workouts your watch or phone tracked, so they are never added on top of workouts you logged.</p>`:`<p class="fine capf">Burned uses your logged workouts. Allow active calories in Health Connect to count them instead.</p>`}
+  <div class="capact"><button type="button" class="ghost" id="capSync">${I(IC.refresh)}Read now</button><button type="button" class="ghost" id="hcSet3">Manage access</button></div>`:""}
+ <p class="fine capf">${I(IC.lock)}Health data from Health Connect stays on this phone and is never used for ads. If you add a weight to your weight log, it is saved like any other entry and synced when you're signed in. Turn this off any time.</p>`;
+ const t=$("hcOn");t.onchange=()=>{if(t.checked){t.checked=false;openPerm();}else disconnect();};
+ const bi=$("hcInst");if(bi)bi.onclick=openInstall;
+ ["hcSet","hcSet2","hcSet3"].forEach(id=>{const b=$(id);if(b)b.onclick=openSettings;});
+ const sy=$("capSync");if(sy)sy.onclick=()=>sync(true).then(()=>say("Read from Health Connect"));
+ c.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{set({burn:b.dataset.m});rerender();});
+ const wa=$("hcWtAdd");if(wa)wa.onclick=()=>{wtAsk=true;renderCap();};
+ const wn=$("hcWtNo");if(wn)wn.onclick=()=>{wtAsk=false;renderCap();};
+ const wy=$("hcWtYes");if(wy)wy.onclick=()=>{const w=rget().weight;wtAsk=false;if(!w||!w.kg){renderCap();return;}
+  if(!S.weights)S.weights={};S.weights[w.date]=kgToLb(w.kg);save();try{renderHistory();}catch(x){}renderCap();say("Weight added to your weight log");};}
 
-/* ---- Connect sheet (REAL PATH: Health.isAvailable() -> Health.requestPermissions(...) shows Android's own screen) ---- */
-document.body.insertAdjacentHTML("beforeend",`<dialog id="hcPerm"><div class="hcpi">${I(IC.heart)}</div><h2 id="hcpT">Connect Health Connect</h2><p id="hcpP"></p>
- <div class="hcpl">${TYPES.map(([k,n,ic])=>`<div>${I(ic)}<span>${n}</span><small>${{steps:"Daily step count",workouts:"Runs, rides, lifts and more",active:"Calories burned moving",weight:"Your latest weigh-ins"}[k]}</small></div>`).join("")}</div>
- <p class="fine" style="text-align:left;margin:8px 0 0">Next, Android shows its Health Connect screen where you allow each one.</p>
+/* ---- Connect sheet: explains what is read, then Android shows Health Connect's own screen ---- */
+const TYPES=[["Steps","Daily step count",IC.steps],["Exercise sessions","Runs, rides, lifts and more",IC.run],["Active calories","Calories burned moving",IC.flame],["Weight","Your latest weigh-in",IC.scale]];
+document.body.insertAdjacentHTML("beforeend",`<dialog id="hcPerm"><div class="hcpi">${I(IC.heart)}</div><h2>Connect Health Connect</h2><p>PlateJack will ask to read these. It never writes to Health Connect.</p>
+ <div class="hcpl">${TYPES.map(([n,s,ic])=>`<div>${I(ic)}<span>${n}</span><small>${s}</small></div>`).join("")}</div>
+ <p class="fine" style="text-align:left;margin:8px 0 0">Next, Android shows the Health Connect screen where you choose what to allow. You can change this later.</p>
  <button type="button" id="hcpGo">Continue</button><button type="button" class="ghost" id="hcpX">Not now</button></dialog>`);
-let pend="hc";
-function openPerm(which){if(WEB){toast(APPNOHC?"Health Connect is coming in a future update":"Coming soon in the Android app");return;}pend=which;$("hcpT").textContent=which==="gfit"?"Connect Google Fit":"Connect Health Connect";
- $("hcpP").textContent=which==="gfit"?"Google Fit sends its steps and workouts to Health Connect, so PlateJack reads them from there. PlateJack will read:":"PlateJack will read these from Health Connect, so your phone, watch and other fitness apps fill in Burned for you:";
+async function openPerm(){const a=await checkAvail();const n=availNotice(a);if(n){notice=n;rerender();return;}
  $("hcpGo").disabled=false;$("hcpGo").textContent="Continue";$("hcPerm").showModal();}
 $("hcpX").onclick=()=>$("hcPerm").close();
-$("hcpGo").onclick=()=>{const b=$("hcpGo");b.disabled=true;b.textContent="Connecting…";
- if(NATIVE){nativeConnect(pend==="gfit").then(ok=>{$("hcPerm").close();renderCap();renderToday();if(ok)toast("Health Connect connected");}).catch(e=>{console.warn(e);$("hcPerm").close();toast("Couldn't connect to Health Connect");});return;}
- setTimeout(()=>{const x=st();x.hc={on:true,at:Date.now(),sync:Date.now()};if(pend==="gfit")x.gfit={on:true};put(x);$("hcPerm").close();renderCap();renderToday();
-  toast(pend==="gfit"?"Google Fit connected through Health Connect":"Health Connect connected · last 30 days synced");},1100);};
+$("hcpGo").onclick=()=>{const b=$("hcpGo");b.disabled=true;b.textContent="Opening Health Connect…";
+ connect().then(()=>{$("hcPerm").close();rerender();}).catch(x=>{console.warn(x);$("hcPerm").close();say("Couldn't connect to Health Connect");});};
 
 document.head.insertAdjacentHTML("beforeend",`<style id="hcsync">
 .hcrow{margin:12px 0 4px;padding:12px;border-radius:16px;background:rgba(255,255,255,.035);border:1px solid rgba(var(--accrgb),.35)}
@@ -169,7 +190,15 @@ document.head.insertAdjacentHTML("beforeend",`<style id="hcsync">
 html.pjnative #hcRow .pvtag,html.pjnative #capCard .pvtag{display:none}
 .capsoon{margin:0 0 6px;font-size:.74rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--acc-hi)}
 .capand{font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);padding:5px 8px;border-radius:8px;border:1px solid rgba(170,185,200,.25);flex:none;white-space:nowrap}
+.hcsl{display:grid;gap:4px;margin:0 0 6px}.hcsl div{display:flex;align-items:center;gap:8px;font-size:.78rem;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.14)}.hcsl .lic{width:14px!important;height:14px!important;color:var(--acc-hi);flex:none}
+.hcx{width:28px;height:28px;min-height:0!important;padding:0!important;display:grid;place-items:center;border-radius:9px!important;flex:none}.hcx .lic{width:14px!important;height:14px!important}
+.linkb{background:none!important;border:0!important;box-shadow:none!important;padding:0!important;min-height:0!important;color:var(--acc-hi)!important;font:inherit!important;font-weight:700!important;text-decoration:underline;cursor:pointer;width:auto!important}
+.hctog{font-size:.92rem!important;font-weight:700;margin:10px 0 4px!important}
+.hcnote{display:grid;gap:8px;margin:8px 0;padding:10px 12px;border-radius:12px;background:rgba(244,180,60,.08);border:1px solid rgba(244,180,60,.35);font-size:.8rem;line-height:1.4}.hcnote button{display:flex;align-items:center;justify-content:center;gap:6px}
+.hcmode{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.hcmode button{min-height:0!important;padding:9px 6px!important;font-size:.74rem!important;font-weight:700;border-radius:12px!important;background:rgba(255,255,255,.04)!important;border:1px solid rgba(170,185,200,.18)!important;color:var(--text)!important;box-shadow:none!important}.hcmode button.on{background:rgba(var(--accrgb),.18)!important;border-color:var(--acc)!important}
+.capw{align-items:flex-start!important;font-size:.8rem!important;margin:10px 2px 6px!important}.capw .lic{width:16px!important;height:16px!important;flex:none;margin-top:1px}.hcwb{width:100%}
+#capCard .caph .capic{width:30px;height:30px;border-radius:10px}#capCard .caph{gap:10px}
 </style>`);
-setTimeout(()=>{renderCap();renderToday();},60);
+setTimeout(()=>{renderCap();try{renderToday();}catch(x){}},60);
 const _ss=window.showTab;window.showTab=showTab=function(t){_ss.apply(this,arguments);if(t==="settings")renderCap();};
 })();
