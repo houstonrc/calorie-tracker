@@ -1722,9 +1722,11 @@ $("wipe").onclick=async()=>{if(await pjConfirm({title:"Erase all data on this de
  PRO_ON_SALE stays false until real in-app billing exists. While it is false nobody is Pro
  (old demo flags are ignored and removed), Pro features show "Pro coming soon", and nothing can unlock them.
  Hidden QA override: add ?pjDevPro=1 (or 0 to clear) to preview Pro locally. Off by default, not shown in the UI.
+ Real purchases: js/billing.js (Google Play Billing via RevenueCat, Android app only). It stays off unless its BILLING_ENABLED
+ flag is true, its RC_ANDROID_KEY is set AND PRO_ON_SALE here is true. See billing-setup notes before flipping any of them.
  FEATURES: true = included in Free, false = Pro only. Flip a value here to move a feature. */
 const PRO_ON_SALE=false;
-const PRO_PRICES={month:"$4.99",year:"$34.99"}; // planned prices, NOT displayed until the owner sets final pricing
+const PRO_PRICES={month:"$4.99",year:"$39.99"}; // fallback prices for js/billing.js; the store's localized price is shown when available. Not displayed while billing is off.
 const FEATURES={
  tracking:true,workouts:true,barcode:true,photoScans3:true,allRecipes:true,recipeCost:true,allPlans:true,planner:true,grocery:true,fridgeAll:true,reportBasic:true,themes:true,
  photoScansMore:false,customPlansUnlimited:false,budgetMode:false,plannerAdvanced:false,insightsFull:false,reportStyles:false,coachFull:false};
@@ -2901,4 +2903,4 @@ dialog.tall{max-height:90vh;max-height:calc(90dvh - env(safe-area-inset-bottom))
 html[data-bg] body .tab,.tab{padding-bottom:calc(88px + env(safe-area-inset-bottom))!important}
 </style>
 <script src="js/fix6.js"></script>
-<script src="js/hcsync.js" defer></script><script src="js/snapplate.js" defer></script><script src="js/launchfix.js" defer></script>
+<script src="js/hcsync.js" defer></script><script src="js/snapplate.js" defer></script><script src="js/launchfix.js" defer></script><script src="js/billing.js" defer></script>
