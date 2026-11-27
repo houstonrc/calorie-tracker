@@ -125,6 +125,7 @@ function renderCap(){let c=$("capCard");if(!c){const L=$("sList");if(!L)return;c
  const nb=notice?`<div class="hcnote"><span>${e(notice.text)}</span>${notice.btn==="install"?`<button type="button" class="small" id="hcInst">${I(IC.ext)}Get Health Connect on Google Play</button>`:notice.btn==="update"?`<button type="button" class="small" id="hcInst">${I(IC.ext)}Update Health Connect on Google Play</button>`:notice.btn==="settings"?`<button type="button" class="small" id="hcSet">Open Health Connect</button>`:""}</div>`:"";
  c.innerHTML=`<div class="caph"><span class="capic">${I(IC.heart)}</span><span class="capt">Health Connect</span></div>
  <label class="tog hctog"><input type="checkbox" id="hcOn"${isOn?" checked":""}> Connect Health Connect</label>
+ <p class="capp hcfit">Works with Health Connect, including Google Fit data synced to Health Connect.</p>
  <p class="capp">Optional. PlateJack can read your steps, exercise sessions, active calories and weight from Health Connect, which collects them from your phone, watch and fitness apps. Read only: PlateJack never writes to Health Connect.</p>
  ${nb}
  ${isOn?`<p class="capok">${I(IC.check)}Connected · read ${ago()}</p>
@@ -193,7 +194,7 @@ html.pjnative #hcRow .pvtag,html.pjnative #capCard .pvtag{display:none}
 .hcsl{display:grid;gap:4px;margin:0 0 6px}.hcsl div{display:flex;align-items:center;gap:8px;font-size:.78rem;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.14)}.hcsl .lic{width:14px!important;height:14px!important;color:var(--acc-hi);flex:none}
 .hcx{width:28px;height:28px;min-height:0!important;padding:0!important;display:grid;place-items:center;border-radius:9px!important;flex:none}.hcx .lic{width:14px!important;height:14px!important}
 .linkb{background:none!important;border:0!important;box-shadow:none!important;padding:0!important;min-height:0!important;color:var(--acc-hi)!important;font:inherit!important;font-weight:700!important;text-decoration:underline;cursor:pointer;width:auto!important}
-.hctog{font-size:.92rem!important;font-weight:700;margin:10px 0 4px!important}
+.hctog{font-size:.92rem!important;font-weight:700;margin:10px 0 2px!important}.hcfit{margin:0 0 6px!important}
 .hcnote{display:grid;gap:8px;margin:8px 0;padding:10px 12px;border-radius:12px;background:rgba(244,180,60,.08);border:1px solid rgba(244,180,60,.35);font-size:.8rem;line-height:1.4}.hcnote button{display:flex;align-items:center;justify-content:center;gap:6px}
 .hcmode{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.hcmode button{min-height:0!important;padding:9px 6px!important;font-size:.74rem!important;font-weight:700;border-radius:12px!important;background:rgba(255,255,255,.04)!important;border:1px solid rgba(170,185,200,.18)!important;color:var(--text)!important;box-shadow:none!important}.hcmode button.on{background:rgba(var(--accrgb),.18)!important;border-color:var(--acc)!important}
 .capw{align-items:flex-start!important;font-size:.8rem!important;margin:10px 2px 6px!important}.capw .lic{width:16px!important;height:16px!important;flex:none;margin-top:1px}.hcwb{width:100%}
