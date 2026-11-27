@@ -14,6 +14,23 @@ const IC={cam:"M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9
 window.PJ_IC=Object.assign(window.PJ_IC||{},IC);
 const SAMPLE="img/r/teri-d.webp"; // bundled recipe photo (teriyaki chicken bowl, credited in CREDITS.md)
 
+/* ---------- Gemini photo consent (Apple 5.1.2(i) / Play): nothing is sent until Allow ---------- */
+const GK="pj_gemini_consent",GV=1;
+const GEM_TITLE="Send this photo to Google Gemini?";
+const GEM_BODY="The photo is sent to Google Gemini (Google's AI) to identify foods. On the free tier, Google may use it to improve its products. You can pick foods manually instead.";
+function hasGeminiConsent(){try{const c=JSON.parse(localStorage.getItem(GK)||"null");return !!(c&&c.ok===true&&c.v===GV);}catch(e){return false;}}
+function setGeminiConsent(ok){try{if(ok)localStorage.setItem(GK,JSON.stringify({ok:true,v:GV,at:Date.now()}));else localStorage.removeItem(GK);}catch(e){}syncGemToggle();}
+function syncGemToggle(){const t=$("gemOn");if(t)t.checked=hasGeminiConsent();}
+let consentNext=null;
+function installConsent(){if($("psConsent"))return;
+ document.body.insertAdjacentHTML("beforeend",`<dialog id="psConsent"><div class="psci" style="margin:0 auto">${I(IC.cam)}</div><h2>${GEM_TITLE}</h2><p>${GEM_BODY}</p><p class="fine" style="text-align:center;margin:0 0 12px"><a href="privacy.html#camera" target="_blank" rel="noopener">Privacy Policy</a></p><button type="button" id="psAllow">Allow</button><button type="button" class="ghost" id="psConsMan">Pick foods manually</button></dialog>`);
+ $("psAllow").onclick=()=>{setGeminiConsent(true);const n=consentNext;consentNext=null;$("psConsent").close();n&&n();};
+ $("psConsMan").onclick=()=>{consentNext=null;$("psConsent").close();if(D.open)D.close();try{$("snapBtn")._orig?$("snapBtn")._orig():openSnap()}catch(e){}};
+ $("psConsent").addEventListener("cancel",()=>{consentNext=null;});}
+function askGeminiConsent(next){if(PJVision.mode!=="edge"||hasGeminiConsent()){next&&next();return true;}
+ installConsent();consentNext=next||null;const d=$("psConsent");if(!d.open)d.showModal();return false;}
+window.PJGemini={key:GK,version:GV,has:hasGeminiConsent,set:setGeminiConsent,ask:askGeminiConsent,title:GEM_TITLE,body:GEM_BODY};
+
 /* ---------- recognizer adapter ---------- */
 const LOCAL=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 class VisionError extends Error{constructor(code,msg,extra){super(msg||code);this.code=code;Object.assign(this,extra||{});}}
@@ -24,6 +41,7 @@ const PJVision=window.PJVision={
   return LOCAL&&localStorage.getItem("pj_vision_endpoint")?"dev-local":null;}, // dev token only works against the local test server
  async recognize(file,hint){
   if(this.mode!=="edge"||hint==="sample")return simulate(hint); // sample plate is always the free canned demo
+  if(!hasGeminiConsent())throw new VisionError("consent","Allow photo scans to use Snap a plate.");
   if(!navigator.onLine)throw new VisionError("offline","You're offline.");
   const tok=await this.token();if(!tok)throw new VisionError("auth","Sign in to use Snap a plate.");
   const image=await toJpegB64(file,1024);const ac=new AbortController(),t=setTimeout(()=>ac.abort(),35000);
@@ -71,7 +89,7 @@ function draw(){D.dataset.step=st.step;
   <button type="button" class="pssample" id="psSample"><img src="${SAMPLE}" alt=""><span><b>Try a sample plate</b><small>Teriyaki chicken bowl · free demo, no scan used</small></span><i>${I(IC.up)}</i></button>
   ${PJVision.last&&PJVision.last.limit?`<p class="psleft">${Math.max(0,PJVision.last.limit-PJVision.last.used)} of ${PJVision.last.limit} free scans left today</p>`:""}<div class="pstips"><span>${I(IC.frame)}Whole plate in frame</span><span>${I(IC.sun)}Good light</span><span>${I(IC.up)}Shoot from above</span></div>${PJVision.mode==="edge"?`<p class="psprv">Your photo goes to Google's Gemini AI to identify the food. PlateJack doesn't store it. On Gemini's free tier, Google may use it to improve its products. <a href="privacy.html#camera" target="_blank" rel="noopener">Privacy</a></p>`:""}
   <button type="button" class="link psman" id="psManual">${I(IC.list)}Pick the foods myself instead</button>`;
-  $("psTake").onclick=()=>$("psCam").click();$("psPick").onclick=()=>$("psLib").click();
+  $("psTake").onclick=()=>askGeminiConsent(()=>$("psCam").click());$("psPick").onclick=()=>askGeminiConsent(()=>$("psLib").click());
   $("psSample").onclick=()=>run(SAMPLE,"sample");
   $("psManual").onclick=()=>{D.close();try{$("snapBtn")._orig?$("snapBtn")._orig():openSnap()}catch(e){}};return;}
  if(st.step==="scan"){B.innerHTML=`<div class="psph scanning"><img src="${st.img}" alt="Your plate"><i class="psline"></i><i class="pscor"></i></div>
@@ -96,12 +114,13 @@ function addSearch(q){const L=$("psAddL");q=q.trim().toLowerCase();if(q.length<2
  let all=[];try{const rc=recentFoods().map(f=>({...f,serving:f.serving||"1 serving"}));all=rc.concat(FOODS.map(f=>({name:f[0],serving:f[1],cal:f[2],p:f[3],c:f[4],f:f[5]})));}catch(e){}const terms=q.split(/\s+/);const hits=all.filter(f=>terms.every(t=>f.name.toLowerCase().includes(t))).slice(0,5);
  L.innerHTML=hits.length?hits.map((f,i)=>`<button type="button" data-a="${i}"><b>${esc(f.name)}</b><small>${Math.round(f.cal)} cal · ${esc(f.serving||"1 serving")}</small></button>`).join(""):`<div class="muted">No match. Try another word.</div>`;
  L.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>{const f=hits[+b.dataset.a];st.items.push({name:f.name,unit:"serving",qty:1,step:.5,per:{cal:+f.cal||0,p:+f.p||0,c:+f.c||0,f:+f.f||0},conf:1,at:null,src:"search"});draw();});}
-async function run(img,hint){st.hint=hint;st.img=img;st.step="scan";draw();
+async function run(img,hint){if(hint!=="sample"&&PJVision.mode==="edge"&&!hasGeminiConsent()){if(st.step!=="pick"){st.step="pick";draw();}askGeminiConsent(()=>run(img,hint));return;}
+ st.hint=hint;st.img=img;st.step="scan";draw();
  try{const items=await PJVision.recognize(img,hint);if(!D.open||st.step!=="scan")return;
   if(!items.length){fallback(img,"No food found in that photo. Pick it yourself.");return;}
   st.items=items;st.step="results";draw();}
  catch(e){if(!D.open||st.step!=="scan")return;console.warn("Snap a plate:",e.code||e.message);
-  const msg=e.code==="limit"?(e.message||"You've used today's free scans.")+" Pick foods yourself for now.":e.code==="auth"?"Sign in to use Snap a plate. Pick foods yourself for now.":e.code==="offline"?"You're offline. Pick foods yourself for now.":"Couldn't read that photo. Pick foods yourself.";
+  const msg=e.code==="limit"?(e.message||"You've used today's free scans.")+" Pick foods yourself for now.":e.code==="auth"?"Sign in to use Snap a plate. Pick foods yourself for now.":e.code==="consent"?"Allow photo scans to use Snap a plate, or pick foods yourself.":e.code==="offline"?"You're offline. Pick foods yourself for now.":"Couldn't read that photo. Pick foods yourself.";
   fallback(img,msg,e.code);}}
 // Fallback: the original manual Snap & log, keeping the photo as its thumbnail.
 async function fallback(img,msg,code){D.close();try{openSnap();}catch(e){return toast(msg);}toast(msg);
@@ -110,6 +129,7 @@ async function fallback(img,msg,code){D.close();try{openSnap();}catch(e){return 
  else{const n=$("snapNoteLimit");if(n)n.remove();}}
 function onFile(e){const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;const rd=new FileReader();rd.onload=()=>run(rd.result,"photo");rd.readAsDataURL(f);}
 $("psCam").onchange=onFile;$("psLib").onchange=onFile;
+window.PJGemini.scan=run;
 function logAll(){const meal=pickMeal(),t=tot(),n=st.items.length;if(!n)return;
  st.items.forEach(it=>addEntry({name:`${it.name} (${qtyTxt(it)})`,cal:kc(it),p:pr(it),c:r1(it.per.c*it.qty),f:r1(it.per.f*it.qty),qty:1,meal,src:"snap"}));
  D.close();try{showTab("today")}catch(e){}toast(`Logged ${n} item${n==1?"":"s"} to ${meal} · ${t.cal.toLocaleString()} cal`);
@@ -131,8 +151,25 @@ function addTab(){const T=$("tab-add");if(!T||$("psAddCard"))return;const c=docu
  c.innerHTML=`<div class="psci">${I(IC.cam)}</div><div class="psct"><b>Snap a plate <em class="pvtag psv">Preview</em></b><small>Take a photo and log the whole meal in one go</small></div>
  <div class="pscb"><button type="button" id="psAddTake">${I(IC.cam)}Take photo</button><button type="button" class="ghost" id="psAddPick">${I(IC.img)}Choose</button></div>`;
  T.querySelector("h1").after(c);
- $("psAddTake").onclick=()=>{open();setTimeout(()=>$("psCam").click(),50);};$("psAddPick").onclick=()=>{open();setTimeout(()=>$("psLib").click(),50);};}
+ $("psAddTake").onclick=()=>askGeminiConsent(()=>{open();setTimeout(()=>$("psCam").click(),50);});$("psAddPick").onclick=()=>askGeminiConsent(()=>{open();setTimeout(()=>$("psLib").click(),50);});}
 addTab();
+function addGemSettings(){if($("gemRow"))return;if(!$("sList"))return setTimeout(addGemSettings,150);
+ const help=$("sList").querySelector('[data-go="help"]');
+ const row=document.createElement("button");row.type="button";row.className="srow";row.id="gemRow";row.dataset.go="snapgemini";
+ row.innerHTML=`<span class="sic" style="background:#e3efff">${I(IC.cam)}</span><span class="rl"><b>Snap a plate</b><small>Photo scans and Google Gemini</small></span><span class="sch">›</span>`;
+ if(help)help.before(row);else $("sList").appendChild(row);
+ const T=$("tab-settings");if(!T||T.querySelector('.sp[data-p="snapgemini"]'))return;
+ const pan=document.createElement("div");pan.className="sp";pan.dataset.p="snapgemini";
+ pan.innerHTML=`<div class="sphead"><button class="ghost spback" aria-label="Back">‹</button><h1>Snap a plate</h1></div>
+  <div class="card"><label class="tog"><input type="checkbox" id="gemOn"> Send plate photos to Google Gemini</label>
+  <p class="fine" style="text-align:left;margin:8px 0 0">${GEM_BODY} Turn this off to withdraw that okay. You'll be asked again the next time you scan a plate.</p>
+  <p class="fine" style="text-align:left;margin:8px 0 0"><a href="privacy.html#camera" target="_blank" rel="noopener">Privacy Policy</a> · <a href="help.html#snap" target="_blank" rel="noopener">Help</a></p></div>`;
+ T.appendChild(pan);
+ const bind=()=>{const t=$("gemOn");if(!t||t._pj)return;t._pj=1;t.onchange=()=>{if(t.checked){t.checked=false;askGeminiConsent(()=>syncGemToggle());}else{setGeminiConsent(false);try{toast("You'll be asked again the next time you scan a plate.")}catch(e){}}}};
+ bind();syncGemToggle();
+ T.addEventListener("click",()=>{bind();syncGemToggle();});
+}
+addGemSettings();
 document.head.insertAdjacentHTML("beforeend",`<style id="snapplate">
 .pvtag{display:inline-block;font:800 .54rem/1 -apple-system,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;font-style:normal;padding:3px 5px;border-radius:5px;border:1px solid rgba(var(--accrgb),.55);color:var(--acc-hi);vertical-align:middle;margin-left:6px;background:rgba(var(--accrgb),.08)}
 #psnap .shd h2{display:flex;align-items:center;gap:8px;font-family:"PJ Cond","Bahnschrift","Oswald",sans-serif;text-transform:uppercase;letter-spacing:.04em;font-weight:650}
@@ -177,6 +214,8 @@ document.head.insertAdjacentHTML("beforeend",`<style id="snapplate">
 .pscb{grid-column:1/-1;display:grid;grid-template-columns:1.4fr 1fr;gap:8px;margin-top:8px}.pscb .lic{width:16px;height:16px}
 .psflash{box-shadow:0 0 0 2px var(--acc),0 0 24px rgba(var(--accrgb),.45)!important;transition:box-shadow .3s}
 html.pjvreal .pvtag.psv{display:none}
+#psConsent{max-width:360px;padding:20px 18px 16px;border-radius:20px}#psConsent h2{text-align:center;margin:8px 0 6px;font-size:1.1rem}#psConsent>p{color:var(--muted);font-size:.84rem;line-height:1.45;margin:0 0 10px;text-align:center}
+#psConsent button{width:100%;margin-top:8px}
 </style>`);
 if(PJVision.mode==="edge")document.documentElement.classList.add("pjvreal");
 })();
