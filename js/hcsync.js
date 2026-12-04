@@ -14,7 +14,7 @@
    The only Health Connect value that can become part of the user's log is a weight they choose to add to the weight
    log (then it is saved and synced like any other weight entry).
    Burned: Health Connect active calories are shown on their own line. Which number counts toward Burned is the user's
-   choice (pj_hc.burn): "max" (default) the higher of logged workouts or Health Connect, "log" logged workouts only,
+   choice (pj_hc.burn): "max" (default for new users, saved choices are kept) the higher of logged workouts or Health Connect, "log" logged workouts only,
    "hc" Health Connect only. Never both added together, so a workout logged by hand and by a watch is not counted twice. */
 (function(){
 const $=id=>document.getElementById(id);
@@ -66,7 +66,8 @@ const set=o=>{const s=Object.assign(st(),o);put(s);return s;};
 const rget=()=>{try{return JSON.parse(localStorage.getItem(RK))||{days:{},sessions:[]}}catch(x){return {days:{},sessions:[]}}};
 const rput=x=>{try{localStorage.setItem(RK,JSON.stringify(x));}catch(y){}};
 const on=()=>!!st().on;
-const mode=()=>({log:1,hc:1,max:1}[st().burn]?st().burn:"max");
+const DEFAULT_BURN="max"; // new users: whichever is higher. A choice a user already saved (log / hc / max) is kept as is.
+const mode=()=>({log:1,hc:1,max:1}[st().burn]?st().burn:DEFAULT_BURN);
 const PLAY="https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata";
 const NAMES={steps:"Steps",exercise:"Exercise sessions",activeCalories:"Active calories",weight:"Weight"};
 const APPS={"com.google.android.apps.fitness":"Google Fit","com.sec.android.app.shealth":"Samsung Health","com.fitbit.FitbitMobile":"Fitbit","com.strava":"Strava","com.garmin.android.apps.connectmobile":"Garmin Connect","com.google.android.apps.healthdata":"Health Connect","com.ouraring.oura":"Oura","com.whoop.android":"WHOOP","com.google.android.apps.fitness.wear":"Fitbit","com.samsung.android.wear.shealth":"Samsung Health","com.withings.wiscale2":"Withings","com.platejack.app":"PlateJack"};
